@@ -1,14 +1,16 @@
+# Proyecto Docker de NovaHarvest.
+name: novaharvest
 
 services:
   web:
     image: nginx:1.27-alpine
     container_name: novaharvest_web
     ports:
-      - "8080:80"
-      - "9443:443"
+      - "80:80"
+      - "443:443"
     volumes:
       - ./web:/usr/share/nginx/html:ro
-      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./nginx/conf.d:/etc/nginx/conf.d:ro
       - ./nginx/certs:/etc/nginx/certs:ro
     depends_on:
       - php
@@ -33,14 +35,14 @@ services:
     image: mariadb:11
     container_name: novaharvest_db
     environment:
-      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?Falta DB_ROOT_PASSWORD en .env}
       MARIADB_DATABASE: ${DB_NAME}
       MARIADB_USER: ${DB_USER}
       MARIADB_PASSWORD: ${DB_PASS}
       NH_COOPERATIVA: ${NH_COOPERATIVA}
     volumes:
       - dbdata:/var/lib/mysql
-      - ./db/novaharvest.sql:/docker-entrypoint-initdb.d/01-novaharvest.sql:ro
+      - ./db/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
       interval: 10s
