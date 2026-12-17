@@ -1,684 +1,419 @@
-# NovaHarvest -- Proyecto UT1
+# NovaHarvest – Proyecto UT2
 
 **IES Valle del Jerte · Curso 2026-2027**
 
-NovaHarvest es una aplicación web para una cooperativa agrícola del
-Valle del Jerte. Su objetivo es conectar a los productores locales con
-compradores interesados en aprovechar los excedentes agrícolas.
+NovaHarvest es una aplicación web para una cooperativa agrícola del Valle del Jerte. Su objetivo es conectar a los productores locales con compradores interesados en aprovechar los excedentes agrícolas.
 
-El proyecto está desarrollado con Docker Compose y utiliza Nginx,
-PHP-FPM, MariaDB y Adminer.
+El proyecto está desarrollado con Docker Compose y utiliza Nginx, PHP-FPM, MariaDB, Adminer y WordPress.
 
-------------------------------------------------------------------------
+---
 
 ## 1. Descripción del proyecto
 
-En el Valle del Jerte se producen frutas y verduras que, en ocasiones,
-no llegan a venderse. NovaHarvest pretende facilitar que esos excedentes
-puedan llegar a residencias, comedores sociales, restaurantes y
-particulares.
+NovaHarvest permite consultar los excedentes agrícolas disponibles y conocer información sobre los productores locales. Además, incorpora un diario basado en WordPress para publicar noticias, recetas e información sobre los productores.
 
-La aplicación permite:
+El proyecto se organiza en diferentes servicios:
 
--   Consultar los excedentes agrícolas disponibles.
--   Conocer el productor, el pueblo, los kilos y el precio de cada
-    producto.
--   Solicitar avisos cuando haya excedentes de un producto.
--   Consultar un calendario de productos de temporada.
--   Comprobar el estado del servidor y de la base de datos.
+- **Nginx:** servidor web y gestión de HTTPS.
+- **PHP-FPM:** ejecución de los archivos PHP.
+- **MariaDB:** almacenamiento de los datos.
+- **Adminer:** administración de las bases de datos.
+- **WordPress:** gestión del diario de NovaHarvest.
+- **WP-CLI:** instalación y configuración automática de WordPress.
 
-El proyecto se ha realizado por fases, comprobando el funcionamiento de
-cada servicio antes de incorporar el siguiente.
-
-## 2. Arquitectura
+## 2. Arquitectura del proyecto
 
 ### 2.1. Servicios utilizados
 
-  Servicio   Imagen                 Función
-  ---------- ---------------------- --------------------------------------
-  Nginx      `nginx:1.27-alpine`    Servidor web y acceso HTTPS
-  PHP-FPM    `php:8.3-fpm-alpine`   Ejecuta los archivos PHP
-  MariaDB    `mariadb:11`           Almacena los datos
-  Adminer    `adminer:5`            Permite administrar la base de datos
+| Servicio | Imagen | Función |
+|---|---|---|
+| Nginx | nginx:1.27-alpine | Servidor web y HTTPS |
+| PHP-FPM | Imagen propia | Ejecuta los archivos PHP |
+| MariaDB | mariadb:11 | Almacena los datos |
+| Adminer | adminer:5 | Administración de las bases de datos |
+| WordPress | wordpress:6-php8.3-fpm-alpine | Diario de NovaHarvest |
+| WP-CLI | wordpress:cli-php8.3 | Administración de WordPress |
 
-PHP utiliza una imagen propia construida mediante `php/Dockerfile`, que
-instala las extensiones `pdo_mysql` y `mysqli`.
+### 2.2. Puertos
 
-### 2.2. Diagrama de arquitectura
+| Servicio | Puerto interno | Puerto del equipo |
+|---|---:|---:|
+| Nginx HTTP | 80 | 80 |
+| Nginx HTTPS | 443 | 443 |
+| PHP-FPM | 9000 | No publicado |
+| MariaDB | 3306 | No publicado |
+| Adminer | 8080 | 127.0.0.1:8081 |
+| WordPress | 9000 | No publicado |
 
-``` text
-                   NAVEGADOR
-                       |
-               HTTP / HTTPS
-                       |
-             Puertos 8080 / 8443
-                       |
-                 [ NGINX ]
-                       |
-                 FastCGI :9000
-                       |
-                  [ PHP-FPM ]
-                       |
-                MariaDB :3306
-                       |
-                  [ MariaDB ]
-                       |
-                  Volumen
-                    dbdata
+PHP-FPM, MariaDB y WordPress no publican sus puertos directamente al exterior. El acceso web se realiza a través de Nginx.
 
+### 2.3. Volúmenes
 
-          [ ADMINER ]
-               |
-       Puerto 127.0.0.1:8081
-               |
-            MariaDB
-```
+| Volumen | Función |
+|---|---|
+| `dbdata` | Guarda los datos de MariaDB |
+| `wp_html` | Guarda los archivos de WordPress |
+| `./web` | Archivos de la página principal |
+| `./nginx/conf.d` | Configuración de Nginx |
+| `./nginx/certs` | Certificados HTTPS |
+| `./wordpress/uploads.ini` | Límites de PHP para WordPress |
 
-### 2.3. Puertos
+Los volúmenes permiten conservar los datos aunque se detengan o se vuelvan a crear los contenedores.
 
-  Servicio        Puerto interno   Puerto del equipo
-  ------------- ---------------- -------------------
-  Nginx HTTP                  80                8080
-  Nginx HTTPS                443                8443
-  PHP-FPM                   9000        No publicado
-  MariaDB                   3306        No publicado
-  Adminer                   8080      127.0.0.1:8081
-
-Los servicios PHP-FPM y MariaDB no publican sus puertos al exterior.
-Adminer solamente está disponible desde el propio equipo.
-
-### 2.4. Volúmenes
-
-  -----------------------------------------------------------------------
-  Volumen o montaje                   Función
-  ----------------------------------- -----------------------------------
-  `./web:/usr/share/nginx/html:ro`    Comparte los archivos de la web con
-                                      Nginx
-
-  `./web:/usr/share/nginx/html:ro` en Permite que PHP encuentre los
-  PHP                                 mismos archivos que Nginx
-
-  `./nginx/default.conf`              Configuración de Nginx
-
-  `./nginx/certs`                     Certificados HTTPS
-
-  `./php/www.conf`                    Configuración de PHP-FPM
-
-  `./php/php.ini`                     Configuración de PHP
-
-  `dbdata`                            Guarda los datos de MariaDB de
-                                      forma persistente
-
-  `./db/novaharvest.sql`              Script inicial de creación de la
-                                      base de datos
-  -----------------------------------------------------------------------
-
-### 2.5. Recorrido de una petición PHP
-
-Cuando un usuario solicita `/excedentes.php`, ocurre lo siguiente:
-
-1.  El navegador realiza una petición a Nginx.
-2.  Nginx recibe la petición mediante HTTP o HTTPS.
-3.  Nginx identifica que se trata de un archivo PHP.
-4.  La petición se envía a PHP-FPM mediante FastCGI por el puerto 9000.
-5.  PHP-FPM ejecuta el archivo y se conecta a MariaDB mediante el
-    servicio `db`.
-6.  MariaDB devuelve los datos solicitados.
-7.  PHP genera el HTML con los resultados.
-8.  Nginx entrega la respuesta al navegador.
-
-## 3. Arranque del proyecto
+## 3. Instalación y arranque
 
 ### 3.1. Requisitos previos
 
-Para ejecutar NovaHarvest se necesita:
+Para ejecutar el proyecto se necesita:
 
--   Docker.
--   Docker Compose.
--   OpenSSL para generar los certificados.
--   Un navegador web.
+- Docker.
+- Docker Compose.
+- OpenSSL.
+- Un navegador web.
 
-No es necesario instalar PHP ni MariaDB directamente en el equipo.
+No es necesario instalar PHP, MariaDB ni WordPress directamente en el equipo.
 
 ### 3.2. Descargar el repositorio
 
 Clonar el repositorio:
 
-``` bash
+```bash
 git clone https://github.com/vjp-jaimeMP/PIATEX.git
 ```
 
-Entrar en la carpeta:
+Entrar en la carpeta del proyecto:
 
-``` bash
+```bash
 cd NovaHarvest
 ```
 
-### 3.3. Crear el archivo de variables
+### 3.3. Configurar las variables de entorno
 
-Copiar el archivo de ejemplo:
+Crear el archivo `.env` a partir del archivo de ejemplo:
 
-``` bash
+```bash
 cp .env.example .env
 ```
 
-Editar el archivo `.env` y establecer las contraseñas propias:
+Editar el archivo `.env` y establecer las contraseñas propias para las bases de datos y WordPress.
 
-``` env
-DB_NAME=novaharvest
-DB_USER=novaharvest_app
-DB_PASS=CAMBIAR_POR_UNA_CONTRASENA
-DB_ROOT_PASSWORD=CAMBIAR_POR_OTRA_CONTRASENA
-```
+El archivo `.env` contiene las variables necesarias para configurar los servicios, entre ellas:
 
-Estas variables se utilizan para configurar MariaDB y permitir que PHP
-se conecte a la base de datos.
+| Variable | Función |
+|---|---|
+| `DB_NAME` | Nombre de la base de datos principal |
+| `DB_USER` | Usuario de la aplicación |
+| `DB_PASS` | Contraseña de la aplicación |
+| `DB_ROOT_PASSWORD` | Contraseña de root de MariaDB |
+| `WP_DB_NAME` | Nombre de la base de datos de WordPress |
+| `WP_DB_USER` | Usuario de WordPress |
+| `WP_DB_PASS` | Contraseña de WordPress |
+| `WP_URL` | Dirección del diario |
+| `WP_TITLE` | Título del sitio |
+| `WP_ADMIN_USER` | Usuario administrador |
+| `WP_ADMIN_PASS` | Contraseña del administrador |
+| `WP_ADMIN_EMAIL` | Correo del administrador |
 
-El archivo `.env` no se sube al repositorio porque contiene información
-privada.
+El archivo `.env` no se sube al repositorio porque contiene información privada.
 
 ### 3.4. Generar los certificados HTTPS
 
-Crear la carpeta de certificados:
+Ejecutar el script de generación de certificados:
 
-``` bash
-mkdir -p nginx/certs
+```bash
+./scripts/generar-certificados.sh
 ```
 
-Generar el certificado autofirmado:
+El script crea la carpeta `nginx/certs/` y genera los archivos necesarios:
 
-``` bash
-openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
--keyout nginx/certs/novaharvest.key \
--out nginx/certs/novaharvest.crt \
--subj "/C=ES/ST=Caceres/L=Piornal/O=NovaHarvest/CN=localhost"
+- `novaharvest.crt`: certificado digital.
+- `novaharvest.key`: clave privada.
+
+Los certificados se utilizan para habilitar HTTPS en los dominios del proyecto.
+
+### 3.5. Configurar los dominios locales
+
+Añadir la siguiente línea al archivo `/etc/hosts` del equipo:
+
+```text
+127.0.0.1 novaharvest.test blog.novaharvest.test
 ```
 
-Se generan dos archivos:
+Esto permite acceder a la página principal y al diario utilizando sus nombres de dominio.
 
--   `novaharvest.crt`: certificado digital.
--   `novaharvest.key`: clave privada.
-
-Estos archivos no se suben al repositorio.
-
-### 3.5. Construir y arrancar los contenedores
+### 3.6. Construir y arrancar los contenedores
 
 Desde la carpeta principal del proyecto ejecutar:
 
-``` bash
-docker compose up -d --build
+```bash
+docker compose up -d --build --wait
 ```
 
-Este comando construye la imagen de PHP y arranca todos los servicios.
+Este comando construye las imágenes necesarias y arranca los servicios, esperando a que las comprobaciones de disponibilidad se completen.
 
-El script `db/novaharvest.sql` se ejecuta automáticamente cuando MariaDB
-inicializa por primera vez una base de datos con el volumen vacío.
+Para comprobar el estado de los contenedores:
 
-Para comprobar que la configuración es correcta:
-
-``` bash
-docker compose config
-```
-
-Comprobar los contenedores:
-
-``` bash
+```bash
 docker compose ps
 ```
 
-Consultar los registros:
+### 3.7. Instalar y configurar WordPress
 
-``` bash
-docker compose logs
+Una vez arrancados los servicios, ejecutar:
+
+```bash
+./scripts/instalar-wordpress.sh
 ```
 
-### 3.6. Direcciones de acceso
+Este script utiliza WP-CLI para instalar y configurar automáticamente WordPress.
 
-  Página                    Dirección
-  ------------------------- ---------------------------------------
-  Inicio                    https://localhost:8443/
-  Excedentes                https://localhost:8443/excedentes.php
-  Formulario de avisos      https://localhost:8443/avisos.html
-  Calendario de temporada   https://localhost:8443/temporada.md
-  Estado del servidor       https://localhost:8443/estado.php
-  Adminer                   http://localhost:8081
+También configura el idioma, la zona horaria, los enlaces permanentes, el tema y el contenido inicial del diario.
 
-Al acceder por primera vez a HTTPS, el navegador puede mostrar un aviso
-porque se utiliza un certificado autofirmado. Es necesario aceptar la
-excepción para continuar en el entorno de pruebas.
+El instalador comprueba si WordPress ya está instalado para evitar repetir la creación del contenido en ejecuciones posteriores.
 
-Las peticiones HTTP realizadas al puerto 8080 se redirigen
-automáticamente a HTTPS por el puerto 8443.
+## 4. Direcciones de acceso
 
-### 3.7. Acceso a Adminer
+| Servicio | Dirección |
+|---|---|
+| Página principal | https://novaharvest.test |
+| Diario | https://blog.novaharvest.test |
+| Administración de WordPress | https://blog.novaharvest.test/wp-admin |
+| Adminer | http://localhost:8081 |
 
-Para entrar en Adminer se utilizan los siguientes datos:
+Al acceder por primera vez a HTTPS, el navegador puede mostrar un aviso porque se utiliza un certificado autofirmado. Es necesario aceptar la excepción para continuar en el entorno de pruebas.
 
-  Campo           Valor
-  --------------- --------------------------
-  Sistema         MySQL
-  Servidor        `db`
-  Usuario         `novaharvest_app`
-  Contraseña      La definida en `DB_PASS`
-  Base de datos   `novaharvest`
+Las peticiones HTTP se redirigen automáticamente a HTTPS.
 
-Desde Adminer se pueden consultar las tablas y comprobar los datos
-almacenados.
+## 5. Configuración de WordPress
 
-### 3.8. Parar y volver a iniciar el proyecto
+### 5.1. Ajustes generales
+
+WordPress se configura automáticamente mediante el script `scripts/instalar-wordpress.sh`.
+
+| Ajuste | Configuración |
+|---|---|
+| Título del sitio | NovaHarvest |
+| Idioma | Español |
+| Zona horaria | Europe/Madrid |
+| Formato de fecha | Día, mes y año |
+| Formato de hora | 24 horas |
+| Primer día de la semana | Lunes |
+| Descripción | Excedentes del Valle del Jerte, sin desperdicio |
+| Enlaces permanentes | `/%postname%/` |
+| Visibilidad en buscadores | Se desaconseja la indexación |
+| Moderación de comentarios | Activada |
+| Registro de usuarios | Desactivado |
+| Pingbacks y trackbacks | Desactivados |
+
+### 5.2. Tema y plugins
+
+Se utiliza el tema **Twenty Twenty-Five**.
+
+También se eliminan los plugins de ejemplo Akismet y Hello Dolly, junto con los demás temas que no se utilizan.
+
+### 5.3. Categorías
+
+El diario incluye las siguientes categorías:
+
+| Categoría | Slug |
+|---|---|
+| Noticias | `noticias` |
+| Recetas | `recetas` |
+| Productores | `productores` |
+
+### 5.4. Contenido inicial
+
+Se crea la página **Quiénes somos**, donde se explica el objetivo de NovaHarvest.
+
+También se publican tres entradas iniciales:
+
+| Entrada | Categoría |
+|---|---|
+| Arranca la campaña de la cereza | Noticias |
+| Mermelada de cereza para aprovechar la fruta madura | Recetas |
+| Huerta Los Castaños: tres generaciones en Cabezuela | Productores |
+
+### 5.5. Configuración de PHP
+
+El archivo `wordpress/uploads.ini` establece los siguientes límites:
+
+| Parámetro | Valor |
+|---|---|
+| `upload_max_filesize` | 25M |
+| `post_max_size` | 30M |
+| `memory_limit` | 256M |
+| `max_execution_time` | 120 |
+
+Además, se establece un máximo de cinco revisiones de las entradas mediante la configuración de WordPress en `compose.yaml`.
+
+## 6. Uso de WP-CLI
+
+WP-CLI permite administrar WordPress desde la terminal sin tener que realizar todas las operaciones desde el navegador.
+
+El servicio se ejecuta bajo demanda mediante Docker Compose.
+
+Para consultar la información de WP-CLI:
+
+```bash
+docker compose run --rm wpcli wp --info
+```
+
+Para comprobar si WordPress está instalado:
+
+```bash
+docker compose run --rm wpcli wp core is-installed
+```
+
+Para consultar las entradas:
+
+```bash
+docker compose run --rm wpcli wp post list
+```
+
+Para consultar las páginas:
+
+```bash
+docker compose run --rm wpcli wp post list --post_type=page
+```
+
+Para consultar las categorías:
+
+```bash
+docker compose run --rm wpcli wp term list category
+```
+
+El parámetro `--rm` elimina el contenedor temporal al terminar, sin eliminar los datos almacenados en los volúmenes.
+
+## 7. Configuración de los archivos principales
+
+| Archivo | Función |
+|---|---|
+| `compose.yaml` | Define los servicios, redes, variables y volúmenes |
+| `.env.example` | Plantilla de las variables de entorno |
+| `db/init/01-novaharvest.sql` | Inicializa la base de datos principal |
+| `db/init/02-blog.sh` | Crea la base de datos y el usuario de WordPress |
+| `nginx/conf.d/00-http.conf` | Redirige HTTP a HTTPS |
+| `nginx/conf.d/novaharvest.conf` | Configuración HTTPS de la página principal |
+| `nginx/conf.d/blog.conf` | Configuración HTTPS del diario |
+| `scripts/generar-certificados.sh` | Genera los certificados HTTPS |
+| `scripts/instalar-wordpress.sh` | Instala y configura WordPress |
+| `wordpress/uploads.ini` | Configura los límites de PHP para WordPress |
+
+## 8. Parar y reiniciar el proyecto
 
 Para detener los contenedores sin eliminar los datos:
 
-``` bash
+```bash
 docker compose down
 ```
 
-Para volver a iniciar el proyecto:
+Para volver a arrancarlos:
 
-``` bash
+```bash
 docker compose up -d
 ```
 
-Los datos de MariaDB se mantienen porque están guardados en el volumen
-`dbdata`.
+Los datos se conservan porque están almacenados en los volúmenes de Docker.
 
-**Para empezar desde cero:**
+### 8.1. Reiniciar completamente el proyecto
 
-``` bash
+Si se quiere empezar desde cero, se pueden eliminar los contenedores y los volúmenes:
+
+```bash
 docker compose down -v
-docker compose up -d --build
 ```
 
-Este procedimiento elimina también el volumen de la base de datos y sus
-datos. Debe utilizarse solamente cuando se quiera reiniciar
-completamente el proyecto.
+Después, para volver a construir y arrancar los servicios:
 
-## 4. Configuración
-
-### 4.1. Archivo compose.yaml
-
-El archivo `compose.yaml` define los cuatro servicios del proyecto.
-
-Sus funciones principales son:
-
--   Crear el servidor Nginx.
--   Construir la imagen de PHP-FPM.
--   Configurar MariaDB y sus variables de entorno.
--   Crear el servicio Adminer.
--   Publicar únicamente los puertos necesarios.
--   Montar los archivos y volúmenes.
--   Configurar las dependencias entre servicios.
--   Comprobar el estado de MariaDB mediante `healthcheck`.
-
-PHP y Adminer esperan a que MariaDB esté disponible mediante:
-
-``` yaml
-condition: service_healthy
+```bash
+docker compose up -d --build --wait
 ```
 
-### 4.2. Configuración de Nginx
+Será necesario volver a ejecutar el instalador de WordPress:
 
-El archivo `nginx/default.conf` contiene la configuración del servidor
-web.
-
-Sus principales funciones son:
-
--   Escuchar en el puerto 80 y redirigir a HTTPS.
--   Escuchar mediante TLS en el puerto 443.
--   Utilizar el certificado y la clave privada.
--   Servir los archivos estáticos.
--   Enviar los archivos PHP a PHP-FPM.
--   Mostrar las páginas personalizadas de error.
--   Activar la compresión GZIP.
--   Servir los archivos Markdown como texto.
--   Limitar el tamaño de las peticiones a 64 KB.
-
-### 4.3. Configuración de PHP-FPM
-
-El directorio `php/` contiene tres archivos:
-
-  -----------------------------------------------------------------------
-  Archivo                             Función
-  ----------------------------------- -----------------------------------
-  `Dockerfile`                        Construye la imagen de PHP e
-                                      instala las extensiones necesarias
-
-  `www.conf`                          Configura el grupo de procesos
-                                      PHP-FPM
-
-  `php.ini`                           Establece las opciones generales de
-                                      PHP
-  -----------------------------------------------------------------------
-
-El pool de PHP-FPM utiliza el usuario y grupo `www-data` y escucha en el
-puerto 9000.
-
-En `php.ini` se configuran, entre otros valores:
-
-``` ini
-memory_limit = 128M
-error_reporting = E_ALL
-display_errors = Off
-log_errors = On
-date.timezone = Europe/Madrid
+```bash
+./scripts/instalar-wordpress.sh
 ```
 
-La opción `display_errors = Off` evita mostrar errores internos al
-visitante. Los errores se mantienen en los registros del servidor.
+**Atención:** el comando `docker compose down -v` elimina los volúmenes y, por tanto, los datos almacenados en las bases de datos y en WordPress.
 
-### 4.4. Variables de entorno
+## 9. Seguridad
 
-El archivo `.env` contiene las variables necesarias para la conexión con
-MariaDB.
+El proyecto incorpora diferentes medidas de seguridad:
 
-  Variable             Función
-  -------------------- -----------------------------------------
-  `DB_NAME`            Nombre de la base de datos
-  `DB_USER`            Usuario de la aplicación
-  `DB_PASS`            Contraseña del usuario de la aplicación
-  `DB_ROOT_PASSWORD`   Contraseña del administrador de MariaDB
+- Las contraseñas se almacenan en `.env`, que no se sube al repositorio.
+- Los certificados y las claves privadas no se incluyen en Git.
+- PHP-FPM y MariaDB no publican sus puertos al exterior.
+- Adminer solamente está disponible desde el propio equipo.
+- La comunicación web utiliza HTTPS.
+- Los datos se almacenan en volúmenes persistentes.
+- Se limita el tamaño de las peticiones y las subidas de archivos.
+- Se utiliza WP-CLI para automatizar la instalación y configuración del diario.
 
-PHP recibe solamente `DB_HOST`, `DB_NAME`, `DB_USER` y `DB_PASS`. No
-recibe la contraseña de root.
+El certificado es autofirmado y está pensado para un entorno local de pruebas.
 
-El archivo `.env.example` permite conocer las variables necesarias sin
-publicar las contraseñas reales.
+## 10. Estructura del proyecto
 
-## 5. Base de datos
+La estructura principal del proyecto es:
 
-### 5.1. Nombre de la base de datos
-
-La base de datos utilizada por NovaHarvest se llama:
-
-``` text
-novaharvest
-```
-
-Se utiliza MariaDB 11 y los datos se almacenan en el volumen persistente
-`dbdata`.
-
-### 5.2. Tabla excedentes
-
-La tabla `excedentes` almacena los productos agrícolas disponibles.
-
-  Campo         Tipo                             Descripción
-  ------------- -------------------------------- ----------------------
-  `id`          INT AUTO_INCREMENT PRIMARY KEY   Identificador
-  `producto`    VARCHAR(100) NOT NULL            Nombre del producto
-  `productor`   VARCHAR(100) NOT NULL            Nombre del productor
-  `pueblo`      VARCHAR(100) NOT NULL            Localidad
-  `kilos`       INT NOT NULL DEFAULT 0           Cantidad disponible
-  `precio_kg`   DECIMAL(6,2) NOT NULL            Precio por kilogramo
-
-La página `excedentes.php` consulta esta tabla y muestra solamente los
-productos que tienen más de cero kilos disponibles.
-
-### 5.3. Tabla avisos
-
-La tabla `avisos` almacena las solicitudes realizadas mediante el
-formulario.
-
-  Campo        Tipo                                 Descripción
-  ------------ ------------------------------------ ----------------------
-  `id`         INT AUTO_INCREMENT PRIMARY KEY       Identificador
-  `nombre`     VARCHAR(100) NOT NULL                Nombre del comprador
-  `email`      VARCHAR(150) NOT NULL                Correo electrónico
-  `producto`   VARCHAR(100) NOT NULL                Producto de interés
-  `fecha`      DATETIME DEFAULT CURRENT_TIMESTAMP   Fecha del aviso
-
-Cuando un usuario envía el formulario, `avisos.php` guarda los datos
-mediante PDO y consultas preparadas.
-
-### 5.4. Usuario de la aplicación
-
-La aplicación utiliza el usuario:
-
-``` text
-novaharvest_app
-```
-
-Este usuario tiene únicamente los permisos:
-
--   `SELECT`: consultar los datos.
--   `INSERT`: insertar nuevos avisos.
-
-Los permisos se aplican sobre `novaharvest.*`.
-
-No dispone de permisos para borrar tablas, modificar su estructura o
-administrar la base de datos. De esta manera, si la aplicación tiene
-algún problema, sus permisos están limitados.
-
-### 5.5. Comprobar los permisos
-
-Para consultar los privilegios del usuario:
-
-``` bash
-docker compose exec db mariadb -u root -p
-```
-
-Dentro de MariaDB:
-
-``` sql
-SHOW GRANTS FOR 'novaharvest_app'@'%';
-```
-
-Para consultar las tablas:
-
-``` sql
-USE novaharvest;
-SHOW TABLES;
-```
-
-Para consultar los excedentes:
-
-``` sql
-SELECT * FROM excedentes;
-```
-
-Para consultar los avisos:
-
-``` sql
-SELECT * FROM avisos;
-```
-
-## 6. Páginas de la aplicación
-
-### 6.1. Inicio
-
-`index.html` presenta NovaHarvest y explica el objetivo de la
-cooperativa.
-
-Incluye el logotipo, el menú de navegación y una descripción de los
-productos locales y de temporada.
-
-### 6.2. Excedentes
-
-`excedentes.php` consulta MariaDB y muestra los productos disponibles.
-
-La información se obtiene mediante PDO y se presenta en una tabla con:
-
--   Producto.
--   Productor.
--   Pueblo.
--   Kilos disponibles.
--   Precio por kilogramo.
-
-Los precios se muestran con dos decimales, coma decimal y el símbolo del
-euro.
-
-### 6.3. Formulario de avisos
-
-`avisos.html` contiene un formulario con tres campos:
-
--   Nombre.
--   Correo electrónico.
--   Producto que interesa al comprador.
-
-El formulario envía los datos mediante POST a `avisos.php`.
-
-`avisos.php` utiliza una consulta preparada para guardar la solicitud en
-MariaDB y muestra una confirmación al usuario.
-
-### 6.4. Estado del servidor
-
-`estado.php` muestra:
-
--   La fecha y hora del servidor.
--   El nombre del contenedor PHP.
--   La versión de MariaDB.
--   El texto que indica que la página ha sido generada por PHP-FPM.
-
-La fecha utiliza la zona horaria `Europe/Madrid`.
-
-### 6.5. Calendario de temporada
-
-`temporada.md` contiene información sobre los productos del Valle del
-Jerte y sus meses de temporada.
-
-Nginx sirve este archivo como texto plano para que el navegador muestre
-correctamente las tildes y las eñes.
-
-### 6.6. Páginas de error
-
-El proyecto incluye dos páginas personalizadas:
-
--   `404.html`: se muestra cuando no existe la dirección solicitada.
--   `50x.html`: se muestra cuando se produce un error interno o un
-    problema de disponibilidad del servicio.
-
-## 7. Seguridad
-
-NovaHarvest incorpora varias medidas para limitar los riesgos:
-
-  -----------------------------------------------------------------------
-  Medida                              Función
-  ----------------------------------- -----------------------------------
-  Puertos limitados                   Evita publicar PHP-FPM y MariaDB
-                                      directamente
-
-  Adminer en `127.0.0.1`              Limita el acceso a la herramienta
-                                      al propio equipo
-
-  Archivo `.env`                      Mantiene las contraseñas fuera del
-                                      código
-
-  `.gitignore`                        Evita subir secretos y certificados
-
-  Usuario `novaharvest_app`           Limita los permisos de la
-                                      aplicación
-
-  HTTPS                               Cifra la comunicación entre
-                                      navegador y servidor
-
-  Certificado autofirmado             Permite probar HTTPS en el entorno
-                                      local
-
-  `display_errors = Off`              Evita mostrar errores internos al
-                                      visitante
-
-  `client_max_body_size 64K`          Limita el tamaño de las peticiones
-
-  Montajes de la web en solo lectura  Evitan que los contenedores
-                                      modifiquen los archivos de la web
-  -----------------------------------------------------------------------
-
-El certificado es autofirmado, por lo que el navegador avisa de que no
-pertenece a una autoridad certificadora reconocida. Para una instalación
-pública se necesitaría un certificado emitido por una autoridad de
-confianza.
-
-## 8. Comprobaciones realizadas
-
-Durante el desarrollo se han realizado las siguientes pruebas:
-
-1.  Comprobación de la configuración con `docker compose config`.
-2.  Construcción de los servicios con `docker compose up -d --build`.
-3.  Comprobación del estado de los contenedores con `docker compose ps`.
-4.  Comprobación de la configuración de Nginx con `nginx -t`.
-5.  Comprobación de `display_errors` en PHP.
-6.  Acceso a la portada mediante HTTPS.
-7.  Comprobación de la redirección automática de HTTP a HTTPS.
-8.  Consulta de los excedentes desde MariaDB.
-9.  Envío de un aviso desde el formulario y comprobación de su
-    almacenamiento.
-10. Acceso a Adminer y consulta de las tablas.
-11. Comprobación de la fecha, el contenedor PHP y la versión de MariaDB.
-12. Comprobación de que los datos permanecen después de detener y volver
-    a iniciar los contenedores.
-
-## 9. Estructura del proyecto
-
-La estructura final del repositorio es:
-
-``` text
+```text
 NovaHarvest/
-├── .gitignore
 ├── .env.example
+├── .gitignore
 ├── README.md
 ├── compose.yaml
-├── cuestiones-teoricas/
-│   └── cuestiones-ut1.md
 ├── db/
-│   └── novaharvest.sql
+│   └── init/
+│       ├── 01-novaharvest.sql
+│       └── 02-blog.sh
 ├── nginx/
-│   └── default.conf
+│   ├── certs/
+│   └── conf.d/
+│       ├── 00-http.conf
+│       ├── novaharvest.conf
+│       └── blog.conf
 ├── php/
 │   ├── Dockerfile
-│   ├── www.conf
-│   └── php.ini
-└── web/
-    ├── index.html
-    ├── excedentes.php
-    ├── avisos.html
-    ├── avisos.php
-    ├── estado.php
-    ├── temporada.md
-    ├── 404.html
-    ├── 50x.html
-    ├── css/
-    │   └── estilos.css
-    └── img/
-        └── logo.png
+│   ├── php.ini
+│   └── www.conf
+├── scripts/
+│   ├── generar-certificados.sh
+│   └── instalar-wordpress.sh
+├── web/
+│   └── ...
+└── wordpress/
+    └── uploads.ini
 ```
 
-Además, en el equipo local existen archivos que no se suben al
-repositorio:
+Los archivos `.env` y los certificados de `nginx/certs/` se generan o configuran en el equipo local y no se suben al repositorio.
 
-``` text
-.env
-nginx/certs/
-├── novaharvest.crt
-└── novaharvest.key
+## 11. Control de versiones
+
+El proyecto utiliza Git para guardar los cambios realizados durante el desarrollo.
+
+Las fases de trabajo se guardan mediante commits diferenciados, siguiendo el formato establecido:
+
+```text
+UT2 Fase 1:
+UT2 Fase 2:
+UT2 Fase 3:
 ```
 
-## 10. Control de versiones
+Para consultar el historial de cambios:
 
-El proyecto utiliza Git para guardar los cambios realizados durante el
-desarrollo.
-
-Las fases principales se guardan mediante commits diferenciados:
-
-  Fase     Commit
-  -------- -------------------------------------
-  Fase 1   `UT1 Fase 1: servidor web estático`
-  Fase 2   `UT1 Fase 2: integración PHP-FPM`
-  Fase 3   `UT1 Fase 3: integración MariaDB`
-  Fase 4   `UT1 Fase 4: HTTPS y seguridad`
-
-Para consultar el historial:
-
-``` bash
+```bash
 git log --oneline
 ```
 
-Para comprobar los archivos ignorados:
+Para comprobar el estado del repositorio:
 
-``` bash
-git check-ignore -v .env
+```bash
+git status
 ```
 
-El archivo `.env` y los certificados nunca deben subirse al repositorio.
+El archivo `.env` y los certificados deben permanecer fuera del repositorio.
 
-------------------------------------------------------------------------
+---
 
-**NovaHarvest · IES Valle del Jerte · Curso 2026-2027**
+**La huerta ya está en marcha.**
+'''
